@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
   ArrowRight,
-  AtSign,
   CalendarDays,
   Check,
   ChevronRight,
@@ -11,7 +10,6 @@ import {
   Footprints,
   Heart,
   Home,
-  Mail,
   MapPin,
   Menu,
   MessageCircle,
@@ -30,6 +28,8 @@ import {
   Truck,
   X,
 } from 'lucide-react'
+import Atendimento, { clientes } from './Atendimento'
+import type { Aba, Cliente, Horario } from './Atendimento'
 import './App.css'
 
 type Category =
@@ -256,33 +256,15 @@ const adoptionPets = [
 
 const formatCurrency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
 
-function CountUp({ end, suffix = '' }: { end: number; suffix?: string }) {
-  const [value, setValue] = useState(0)
-  const ref = useRef<HTMLSpanElement>(null)
-
-  useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    let frame = 0
-    let hasStarted = false
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || hasStarted) return
-      hasStarted = true
-      const startedAt = performance.now()
-      const duration = 1250
-      const animate = (now: number) => {
-        const progress = Math.min((now - startedAt) / duration, 1)
-        setValue(Math.round(end * (1 - Math.pow(1 - progress, 3))))
-        if (progress < 1) frame = requestAnimationFrame(animate)
-      }
-      frame = requestAnimationFrame(animate)
-      observer.disconnect()
-    }, { threshold: 0.35 })
-    observer.observe(element)
-    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
-  }, [end])
-
-  return <span ref={ref}>{value.toLocaleString('pt-BR')}{suffix}</span>
+// As opções representam dias de atendimento da demonstração.
+function diasDeAtendimento() {
+  const dia = new Date()
+  const datas: string[] = []
+  while (datas.length < 3) {
+    dia.setDate(dia.getDate() + 1)
+    if (dia.getDay() !== 0) datas.push(dia.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))
+  }
+  return datas
 }
 
 function App() {
@@ -296,12 +278,20 @@ function App() {
   const [adoptionPet, setAdoptionPet] = useState<(typeof adoptionPets)[number] | null>(null)
   const [toast, setToast] = useState('')
   const [orderComplete, setOrderComplete] = useState(false)
+  const [datas] = useState(diasDeAtendimento)
+  const [aba, setAba] = useState<Aba>('Clientes')
+  const [cliente, setCliente] = useState(clientes[0])
+  const [aprovadas, setAprovadas] = useState<string[]>([])
+  const [origem, setOrigem] = useState<string | undefined>()
+  const [horarios, setHorarios] = useState<Horario[]>(() => [{
+    petName:'Luna', tutor:'Camila Martins', service:'Banho & tosa', professional:'Bia Santos', date:datas[0], time:'09:00',
+  }])
   const [appointmentStep, setAppointmentStep] = useState(1)
   const [appointmentDone, setAppointmentDone] = useState(false)
   const [appointmentError, setAppointmentError] = useState('')
   const [appointment, setAppointment] = useState({
-    service: 'Banho & tosa', petName: 'Luna', petType: 'Cachorra · vira-lata', professional: 'Bia Santos',
-    date: 'Sábado, 12 de setembro', time: '10:30', transport: 'Busca e leva',
+    service: 'Banho & tosa', tutor: 'Camila Martins', petName: 'Luna', petType: 'Cachorra · vira-lata', professional: 'Bia Santos',
+    date: datas[0], time: '10:30', transport: 'Busca e leva',
   })
   const [contact, setContact] = useState({ name: '', email: '', message: '' })
   const [contactState, setContactState] = useState<'idle' | 'error' | 'success'>('idle')
@@ -338,27 +328,43 @@ function App() {
     setToast(`${product.name} foi adicionado ao carrinho.`)
   }
   const changeQuantity = (id: number, change: number) => setCart((items) => items.map((item) => item.id === id ? { ...item, qty: item.qty + change } : item).filter((item) => item.qty > 0))
+  const ocupado = (time: string) => horarios.some(item =>
+    item.professional === appointment.professional && item.date === appointment.date && item.time === time)
+  const marcarProposta = (item: Cliente) => {
+    setOrigem(item.id)
+    setAppointment({ service:item.servico, tutor:item.tutor, petName:item.pet, petType:item.perfil,
+      professional:item.equipe, date:datas[0], time:'10:30', transport:'Eu levo' })
+    setAppointmentStep(4); setAppointmentDone(false); setAppointmentError(''); goTo('agendamento')
+  }
   const selectService = (service: string) => {
     setAppointment((current) => ({ ...current, service }))
-    setActiveService(null); setAppointmentDone(false); goTo('agendamento')
+    setOrigem(undefined); setAppointmentStep(1); setAppointmentError(''); setActiveService(null); setAppointmentDone(false); goTo('agendamento')
   }
   const advanceAppointment = () => {
     setAppointmentError('')
-    if (appointmentStep === 2 && (!appointment.petName.trim() || !appointment.petType.trim())) {
-      setAppointmentError('Conte o nome e o tipo do seu pet para continuar.')
+    if (appointmentStep === 2 && (!appointment.tutor.trim() || !appointment.petName.trim() || !appointment.petType.trim())) {
+      setAppointmentError('Informe o tutor, o nome e o tipo do pet.')
+      return
+    }
+    if (appointmentStep >= 4 && ocupado(appointment.time)) {
+      setAppointmentError('Esse horário já está ocupado. Escolha outro horário ou dia.')
+      setAppointmentStep(4)
       return
     }
     if (appointmentStep === 5) {
-      setAppointmentDone(true); setToast('Agendamento confirmado. Enviamos os detalhes para você!'); return
+      setHorarios(items => [...items, { ...appointment, proposta:origem }])
+      setAba('Agenda')
+      setAppointmentDone(true); setToast('Horário incluído na agenda de demonstração.'); return
     }
     setAppointmentStep((step) => step + 1)
   }
-  const resetAppointment = () => { setAppointmentDone(false); setAppointmentStep(1); setAppointmentError('') }
+  const resetAppointment = () => { setOrigem(undefined); setAppointmentDone(false); setAppointmentStep(1); setAppointmentError('') }
   const submitContact = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!contact.name.trim() || !contact.email.trim() || !contact.message.trim()) { setContactState('error'); return }
     setContactState('success'); setContact({ name: '', email: '', message: '' })
   }
+  const fecharCarrinho = () => { if (orderComplete) setCart([]); setIsCartOpen(false) }
   const openCart = () => { setOrderComplete(false); setIsCartOpen(true) }
 
   return (
@@ -387,11 +393,11 @@ function App() {
       <main id="conteudo">
         <section className="hero-section" id="inicio">
           <div className="hero-copy reveal">
-            <span className="eyebrow eyebrow-dark"><Sparkles size={15} /> Seu pet, bem cuidado</span>
+            <a className="demo-seal" href="#atendimento" aria-label="Teste da MATRIZ: conhecer clientes, propostas e agenda"><img src={import.meta.env.BASE_URL + 'matriz.png'} width="26" height="26" alt="" />Teste da <b>MATRIZ</b><ChevronRight size={15} /></a>
             <h1>Tudo o que seu <span>melhor amigo</span> precisa, em um só lugar.</h1>
             <p>Produtos escolhidos com carinho, banho e tosa, atendimento veterinário e acompanhamento de verdade — sem complicar a rotina de quem ama um pet.</p>
             <div className="hero-buttons"><button className="button button-coral" onClick={() => goTo('loja')}>Comprar agora <ArrowRight size={19} /></button><button className="button button-ghost" onClick={() => goTo('agendamento')}><CalendarDays size={19} /> Agendar banho e tosa</button></div>
-            <div className="hero-review"><div className="mini-avatars" aria-hidden="true"><span className="avatar-one">M</span><span className="avatar-two">L</span><span className="avatar-three">T</span></div><div><div className="stars" aria-label="Avaliação de 4,9 estrelas">{[1,2,3,4,5].map((star) => <Star key={star} size={14} fill="currentColor" />)}</div><p><strong>4,9/5</strong> avaliação ilustrativa do MVP</p></div></div>
+            <div className="hero-review"><div className="mini-avatars" aria-hidden="true"><span className="avatar-one">M</span><span className="avatar-two">L</span><span className="avatar-three">T</span></div><div><div className="stars" aria-label="Avaliação de 4,9 estrelas">{[1,2,3,4,5].map((star) => <Star key={star} size={14} fill="currentColor" />)}</div><p><strong>4,9/5</strong> avaliação ilustrativa</p></div></div>
           </div>
           <div className="hero-art reveal delay-1">
             <div className="hero-sun" aria-hidden="true" /><div className="hero-sticker hero-sticker-top"><span>♥</span> Cuidado que se vê</div>
@@ -402,7 +408,7 @@ function App() {
         </section>
 
         <section className="trust-strip" aria-label="Diferenciais da Pata & Companhia">
-          <div><Truck size={22} /><span><strong>Entrega rápida</strong> no mesmo dia</span></div><div><Sparkles size={22} /><span><strong>Profissionais</strong> especializados</span></div><div><MessageCircle size={22} /><span><strong>Atendimento</strong> pelo WhatsApp</span></div><div><Heart size={22} /><span><strong>Dados ilustrativos</strong> neste MVP</span></div>
+          <div><Truck size={22} /><span><strong>Entrega rápida</strong> no mesmo dia</span></div><div><Sparkles size={22} /><span><strong>Profissionais</strong> especializados</span></div><div><MessageCircle size={22} /><span><strong>Atendimento</strong> pelo WhatsApp</span></div><div><Heart size={22} /><span><strong>Agenda online</strong> para serviços</span></div>
         </section>
 
         <section className="services-section section-space" id="servicos">
@@ -418,25 +424,27 @@ function App() {
         </section>
 
         <section className="appointment-section section-space" id="agendamento">
-          <div className="appointment-intro reveal"><span className="eyebrow"><CalendarDays size={15} /> Agenda descomplicada</span><h2>Seu tempo é precioso.<br /><i>O bem-estar dele também.</i></h2><p>Escolha o serviço, conte um pouquinho sobre o seu pet e encontre o horário que encaixa na rotina de vocês.</p><div className="appointment-benefits"><span><Check size={16} /> Confirmação imediata</span><span><Check size={16} /> Lembrete no WhatsApp</span><span><Check size={16} /> Busca e leva disponível</span></div><div className="appointment-paw" aria-hidden="true"><PawPrint size={135} /></div></div>
+          <div className="appointment-intro reveal"><span className="eyebrow"><CalendarDays size={15} /> Agenda descomplicada</span><h2>Seu tempo é precioso.<br /><i>O bem-estar dele também.</i></h2><p>Escolha o serviço, conte um pouquinho sobre o seu pet e encontre o horário que encaixa na rotina de vocês.</p><div className="appointment-benefits"><span><Check size={16} /> Confirmação imediata</span><span><Check size={16} /> Resumo do atendimento</span><span><Check size={16} /> Busca e leva disponível</span></div><div className="appointment-paw" aria-hidden="true"><PawPrint size={135} /></div></div>
           <div className="booking-panel reveal delay-1">
-            {appointmentDone ? <div className="booking-success"><span className="success-check"><Check size={31} /></span><span className="eyebrow"><Sparkles size={15} /> Está marcado!</span><h3>Até já, {appointment.petName || 'amiguinho'}!</h3><p>{appointment.service} com {appointment.professional} no dia {appointment.date}, às {appointment.time}.</p><div className="success-summary"><span><CalendarDays size={17} /> {appointment.date}</span><span><Clock size={17} /> {appointment.time}</span></div><button className="button button-teal" onClick={resetAppointment}>Fazer outro agendamento <ArrowRight size={18} /></button></div> : <>
+            {appointmentDone ? <div className="booking-success"><span className="success-check"><Check size={31} /></span><span className="eyebrow"><Sparkles size={15} /> Agendamento de teste confirmado</span><h3>Tudo pronto, {appointment.petName || 'amiguinho'}!</h3><p>{appointment.service} com {appointment.professional} no dia {appointment.date}, às {appointment.time}.</p><div className="success-summary"><span><CalendarDays size={17} /> {appointment.date}</span><span><Clock size={17} /> {appointment.time}</span></div><button className="button button-teal" onClick={() => { setAba('Agenda'); goTo('atendimento') }}>Ver na agenda <CalendarDays size={17} /></button><button className="desk-link" onClick={resetAppointment}>Fazer outro agendamento</button></div> : <>
               <div className="booking-progress" aria-label={`Etapa ${appointmentStep} de 5`}>{[1,2,3,4,5].map((step) => <span key={step} className={step <= appointmentStep ? 'done' : ''}>{step}</span>)}</div>
               <div className="booking-head"><span>Etapa {appointmentStep} de 5</span><h3>{appointmentStep === 1 && 'O que vamos cuidar hoje?'}{appointmentStep === 2 && 'Agora, vamos conhecer seu pet'}{appointmentStep === 3 && 'Quem combina mais com vocês?'}{appointmentStep === 4 && 'Encontre o melhor horário'}{appointmentStep === 5 && 'Confira antes de confirmar'}</h3></div>
               {appointmentStep === 1 && <div className="booking-options service-options">{services.slice(0, 4).map((service) => <button key={service.title} className={appointment.service === service.title ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, service: service.title }))}><span className={`small-service-icon ${service.color}`}><service.icon size={18} /></span><span><strong>{service.title}</strong><small>{service.price}</small></span><span className="selected-dot"><Check size={13} /></span></button>)}</div>}
-              {appointmentStep === 2 && <div className="booking-fields"><label><span>Nome do pet</span><input value={appointment.petName} onChange={(event) => setAppointment((current) => ({ ...current, petName: event.target.value }))} placeholder="Ex.: Luna" /></label><label><span>Espécie, raça ou porte</span><input value={appointment.petType} onChange={(event) => setAppointment((current) => ({ ...current, petType: event.target.value }))} placeholder="Ex.: Cachorro de porte médio" /></label><label className="check-field"><input type="checkbox" defaultChecked /><span>Quero receber atualizações e fotos pelo WhatsApp.</span></label></div>}
+              {appointmentStep === 2 && <div className="booking-fields"><label><span>Nome do tutor</span><input maxLength={60} value={appointment.tutor} onChange={e => setAppointment(a => ({...a, tutor:e.target.value}))} /></label><label><span>Nome do pet</span><input maxLength={45} value={appointment.petName} onChange={(event) => setAppointment((current) => ({ ...current, petName: event.target.value }))} placeholder="Ex.: Luna" /></label><label><span>Espécie, raça ou porte</span><input maxLength={65} value={appointment.petType} onChange={(event) => setAppointment((current) => ({ ...current, petType: event.target.value }))} placeholder="Ex.: Cachorro de porte médio" /></label></div>}
               {appointmentStep === 3 && <div className="booking-options professional-options">{professionals.map((professional) => <button key={professional.name} className={appointment.professional === professional.name ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, professional: professional.name }))}><span className={`professional-avatar ${professional.color}`}>{professional.initials}</span><span><strong>{professional.name}</strong><small>{professional.role}</small></span><span className="selected-dot"><Check size={13} /></span></button>)}</div>}
-              {appointmentStep === 4 && <div className="booking-fields time-fields"><label><span>Data preferida</span><select value={appointment.date} onChange={(event) => setAppointment((current) => ({ ...current, date: event.target.value }))}><option>Sábado, 12 de setembro</option><option>Segunda, 14 de setembro</option><option>Terça, 15 de setembro</option></select></label><div className="time-selector"><span>Horário disponível</span><div>{['09:00','10:30','13:30','15:00'].map((time) => <button key={time} className={appointment.time === time ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, time }))}>{time}</button>)}</div></div><div className="transport-selector"><span>Como ele vai?</span><div>{['Eu levo','Busca e leva'].map((transport) => <button key={transport} className={appointment.transport === transport ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, transport }))}>{transport === 'Busca e leva' ? <Truck size={16} /> : <PawPrint size={16} />} {transport}</button>)}</div></div></div>}
-              {appointmentStep === 5 && <div className="booking-review"><div><span>Serviço</span><strong>{appointment.service}</strong></div><div><span>Pet</span><strong>{appointment.petName} · {appointment.petType}</strong></div><div><span>Profissional</span><strong>{appointment.professional}</strong></div><div><span>Quando</span><strong>{appointment.date} · {appointment.time}</strong></div><div><span>Chegada</span><strong>{appointment.transport}</strong></div></div>}
+              {appointmentStep === 4 && <div className="booking-fields time-fields"><label><span>Data preferida</span><select value={appointment.date} onChange={(event) => setAppointment((current) => ({ ...current, date: event.target.value }))}>{datas.map(data => <option key={data}>{data}</option>)}</select></label><div className="time-selector"><span>Horário disponível</span><div>{['09:00','10:30','13:30','15:00'].map((time) => <button key={time} disabled={ocupado(time)} title={ocupado(time) ? "Horário ocupado" : undefined} className={appointment.time === time ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, time }))}>{time}</button>)}</div></div><div className="transport-selector"><span>Como ele vai?</span><div>{['Eu levo','Busca e leva'].map((transport) => <button key={transport} className={appointment.transport === transport ? 'selected' : ''} onClick={() => setAppointment((current) => ({ ...current, transport }))}>{transport === 'Busca e leva' ? <Truck size={16} /> : <PawPrint size={16} />} {transport}</button>)}</div></div></div>}
+              {appointmentStep === 5 && <div className="booking-review"><div><span>Tutor</span><strong>{appointment.tutor}</strong></div><div><span>Serviço</span><strong>{appointment.service}</strong></div><div><span>Pet</span><strong>{appointment.petName} · {appointment.petType}</strong></div><div><span>Profissional</span><strong>{appointment.professional}</strong></div><div><span>Quando</span><strong>{appointment.date} · {appointment.time}</strong></div><div><span>Chegada</span><strong>{appointment.transport}</strong></div></div>}
               {appointmentError && <p className="form-error" role="alert">{appointmentError}</p>}
-              <div className="booking-actions">{appointmentStep > 1 && <button className="back-button" onClick={() => { setAppointmentStep((step) => step - 1); setAppointmentError('') }}>Voltar</button>}<button className="button button-teal" onClick={advanceAppointment}>{appointmentStep === 5 ? 'Confirmar agendamento' : 'Continuar'} <ArrowRight size={18} /></button></div>
+              <div className="booking-actions">{appointmentStep > (origem ? 4 : 1) && <button className="back-button" onClick={() => { setAppointmentStep((step) => step - 1); setAppointmentError('') }}>Voltar</button>}<button className="button button-teal" onClick={advanceAppointment}>{appointmentStep === 5 ? 'Confirmar agendamento' : 'Continuar'} <ArrowRight size={18} /></button></div>
             </>}
           </div>
         </section>
 
         <section className="pet-profile-section section-space">
-          <div className="profile-visual reveal"><div className="profile-photo"><img src="https://images.unsplash.com/photo-1583511655857-d19b40a7a54e?auto=format&fit=crop&w=1000&q=85" alt="Luna, cachorro caramelo de porte médio" loading="lazy" /><span className="profile-live"><span /> Perfil atualizado</span></div><div className="profile-tag tag-one"><Heart size={16} fill="currentColor" /> Ama biscoitos</div><div className="profile-tag tag-two"><PawPrint size={16} /> 142 pontos</div></div>
-          <div className="profile-content reveal delay-1"><span className="eyebrow"><PawPrint size={15} /> Um cuidado que acompanha</span><h2>Conheça o espaço <i>Meu Pet.</i></h2><p>Em um só lugar, você acompanha a rotina, saúde e os mimos do seu companheiro.</p><div className="pet-panel"><div className="pet-panel-head"><div><span>Meu Pet</span><h3>Luna <small>· SRD caramelo</small></h3></div><button aria-label="Editar perfil de Luna"><ChevronRight size={18} /></button></div><div className="pet-details"><span>3 anos</span><span>12,4 kg</span><span>Alergia a frango</span></div><div className="pet-timeline"><div><span className="timeline-icon coral"><Scissors size={16} /></span><p><strong>Banho & tosa</strong><small>concluído em 05 set</small></p><Check size={17} /></div><div><span className="timeline-icon sun"><Syringe size={16} /></span><p><strong>Próxima vacina</strong><small>V10 · em 22 set</small></p><CalendarDays size={17} /></div><div><span className="timeline-icon blue"><CalendarDays size={16} /></span><p><strong>Próximo horário</strong><small>banho em 12 set, 10:30</small></p><ArrowRight size={17} /></div></div></div></div>
+          <figure className="desk-photo"><img src="https://images.unsplash.com/photo-1583511655857-d19b40a7a54e?auto=format&fit=crop&w=1000&q=85" alt="Cachorro com camiseta amarela, retrato ilustrativo da Luna" loading="lazy" /><figcaption><PawPrint size={16}/> Luna <span>· tutora Camila Martins</span></figcaption></figure>
+          <Atendimento aba={aba} escolherAba={setAba} cliente={cliente} selecionar={setCliente}
+            aprovadas={aprovadas} aprovar={id => setAprovadas(items => items.includes(id) ? items : [...items,id])}
+            marcar={marcarProposta} horarios={[...horarios].sort((a,b) => datas.indexOf(a.date) - datas.indexOf(b.date) || a.time.localeCompare(b.time))} />
         </section>
 
         <section className="loyalty-section"><div className="loyalty-copy reveal"><span className="eyebrow eyebrow-light"><Sparkles size={15} /> Clube de patinhas</span><h2>Seu carinho volta em <i>mimos.</i></h2><p>A cada compra e serviço, seu pet acumula pontos para trocar por experiências que ele ama.</p><button className="button button-sun" onClick={() => setToast('Seu saldo de demonstração é de 142 pontos.')}>Ver meus pontos <ArrowRight size={18} /></button></div><div className="loyalty-card reveal delay-1"><div className="loyalty-card-top"><span>Saldo da Luna</span><strong>142 <small>pts</small></strong></div><div className="loyalty-progress"><span style={{ width: '71%' }} /></div><p>Faltam <strong>58 pontos</strong> para o próximo mimo.</p><div className="reward-steps"><div className="unlocked"><span><Check size={15} /></span><strong>5% OFF</strong><small>100 pts</small></div><div className="current"><span>★</span><strong>Brinquedo</strong><small>200 pts</small></div><div><span>♥</span><strong>Banho grátis</strong><small>350 pts</small></div></div></div></section>
@@ -447,18 +455,26 @@ function App() {
 
         <section className="about-section section-space" id="sobre"><div className="about-photo reveal"><img src="https://images.unsplash.com/photo-1517849845537-4d257902454a?auto=format&fit=crop&w=1200&q=85" alt="Profissional acolhendo um cão em um ambiente confortável" loading="lazy" /><div className="about-photo-label"><PawPrint size={18} /><span>Projeto demonstrativo,<br />feito para apresentação.</span></div></div><div className="about-copy reveal delay-1"><span className="eyebrow"><PawPrint size={15} /> De pet lovers para pet lovers</span><h2>Mais que uma pet shop: uma extensão do <i>seu cuidado.</i></h2><p>A Pata & Companhia nasceu pequena, com uma prateleira de produtos e uma vontade enorme de tornar o dia a dia de cada família mais leve.</p><p>Hoje somos uma equipe de veterinários, tosadores, cuidadores e apaixonados por animais que acredita em atendimento próximo, seguro e cheio de verdade.</p><div className="values-list"><div><span><Heart size={18} fill="currentColor" /></span><p><strong>Carinho sem pressa</strong><small>respeitamos o tempo de cada pet.</small></p></div><div><span><Check size={18} /></span><p><strong>Segurança em cada detalhe</strong><small>equipe treinada e ambiente preparado.</small></p></div></div><button className="text-link" onClick={() => goTo('contato')}>Venha nos visitar <ArrowRight size={18} /></button></div></section>
 
-        <section className="contact-section" id="contato"><div className="contact-details reveal"><span className="eyebrow eyebrow-light"><MapPin size={15} /> Perto de você</span><h2>Passa aqui.<br /><i>Tem café, petisco e afeto.</i></h2><div className="contact-list"><div><MapPin size={19} /><p><strong>Rua XXXXX, XXX</strong><span>Bairro XXXXX · Rio de Janeiro, RJ</span></p></div><div><Clock size={19} /><p><strong>Seg a sex · 8h às 19h</strong><span>Sábado · 9h às 17h</span></p></div><div><Phone size={19} /><p><strong>(21) 9XXXX-XXXX</strong><span>Atendimento e agendamentos</span></p></div></div><div className="map-card" aria-label="Mapa ilustrativo da localização da loja"><div className="map-road road-one" /><div className="map-road road-two" /><div className="map-park park-one" /><div className="map-park park-two" /><span className="map-pin"><PawPrint size={22} /></span><span className="map-label">Pata & Companhia</span></div></div><form className="contact-form reveal delay-1" onSubmit={submitContact}><span className="eyebrow"><MessageCircle size={15} /> Fale com a gente</span><h3>Como podemos ajudar?</h3><label><span>Seu nome</span><input value={contact.name} onChange={(event) => setContact((current) => ({ ...current, name: event.target.value }))} placeholder="Como podemos te chamar?" /></label><label><span>Seu e-mail</span><input type="email" value={contact.email} onChange={(event) => setContact((current) => ({ ...current, email: event.target.value }))} placeholder="voce@email.com" /></label><label><span>Mensagem</span><textarea value={contact.message} onChange={(event) => setContact((current) => ({ ...current, message: event.target.value }))} placeholder="Conte um pouquinho do que você precisa" rows={4} /></label>{contactState === 'error' && <p className="form-error" role="alert">Preencha os três campos para enviar sua mensagem.</p>}{contactState === 'success' && <p className="form-success" role="status"><Check size={16} /> Mensagem recebida! Retornaremos em breve.</p>}<button className="button button-coral" type="submit">Enviar mensagem <ArrowRight size={18} /></button></form></section>
+        <section className="contact-section" id="contato"><div className="contact-details reveal"><span className="eyebrow eyebrow-light"><MapPin size={15} /> Perto de você</span><h2>Passa aqui.<br /><i>Tem café, petisco e afeto.</i></h2><div className="contact-list"><div><MapPin size={19} /><p><strong>Unidade demonstrativa</strong><span>Rio de Janeiro · RJ</span></p></div><div><Clock size={19} /><p><strong>Seg a sex · 8h às 19h</strong><span>Sábado · 9h às 17h</span></p></div><div><Phone size={19} /><p><strong>Contato de demonstração</strong><span>Atendimento e agendamentos</span></p></div></div><div className="map-card" aria-label="Mapa ilustrativo da localização da loja"><div className="map-road road-one" /><div className="map-road road-two" /><div className="map-park park-one" /><div className="map-park park-two" /><span className="map-pin"><PawPrint size={22} /></span><span className="map-label">Pata & Companhia</span></div></div><form className="contact-form reveal delay-1" onSubmit={submitContact}><span className="eyebrow"><MessageCircle size={15} /> Fale com a gente</span><h3>Como podemos ajudar?</h3><label><span>Seu nome</span><input value={contact.name} onChange={(event) => setContact((current) => ({ ...current, name: event.target.value }))} placeholder="Como podemos te chamar?" /></label><label><span>Seu e-mail</span><input type="email" value={contact.email} onChange={(event) => setContact((current) => ({ ...current, email: event.target.value }))} placeholder="voce@email.com" /></label><label><span>Mensagem</span><textarea value={contact.message} onChange={(event) => setContact((current) => ({ ...current, message: event.target.value }))} placeholder="Conte um pouquinho do que você precisa" rows={4} /></label>{contactState === 'error' && <p className="form-error" role="alert">Preencha os três campos para enviar sua mensagem.</p>}{contactState === 'success' && <p className="form-success" role="status"><Check size={16} /> Simulação concluída. Sua mensagem ficou nesta demonstração.</p>}<button className="button button-coral" type="submit">Enviar mensagem <ArrowRight size={18} /></button></form></section>
       </main>
 
-      <footer className="site-footer"><div className="footer-top"><div className="footer-brand"><button className="brand brand-light" onClick={() => goTo('inicio')}><span className="brand-mark"><PawPrint size={23} strokeWidth={2.6} /></span><span><strong>Pata</strong><em>& Companhia</em></span></button><p>O seu ponto de apoio para uma vida mais leve, saudável e feliz ao lado do seu pet.</p><div className="social-links"><a href="https://instagram.com" target="_blank" rel="noreferrer" aria-label="Instagram"><AtSign size={18} /></a><a href="https://facebook.com" target="_blank" rel="noreferrer" aria-label="Facebook"><MessageCircle size={18} /></a><a href="mailto:contato@exemplo.com" aria-label="E-mail"><Mail size={18} /></a></div></div><div className="footer-links"><div><strong>Atalhos</strong>{navLinks.slice(0,4).map((link) => <button key={link.id} onClick={() => goTo(link.id)}>{link.label}</button>)}</div><div><strong>Para você</strong><button onClick={() => goTo('adocao')}>Adoção responsável</button><button onClick={() => goTo('agendamento')}>Meu agendamento</button><button onClick={() => setToast('O Clube de Patinhas é gratuito para clientes cadastrados.')}>Clube de patinhas</button></div><div><strong>Atendimento</strong><button onClick={() => goTo('contato')}>Fale conosco</button><button onClick={() => goTo('contato')}>Entrega e regiões</button><button onClick={() => setToast('Estamos preparando a página de dúvidas frequentes.')}>Dúvidas frequentes</button></div></div></div><div className="footer-bottom"><span>© 2026 Pata & Companhia. MVP demonstrativo — dados, contatos e métricas são ilustrativos.</span><div><button onClick={() => setToast('Política de privacidade: este é um MVP demonstrativo.')}>Privacidade</button><button onClick={() => setToast('Termos de uso: este é um MVP demonstrativo.')}>Termos de uso</button><span className="payment-icons"><b>VISA</b><b>PIX</b><b>elo</b></span></div></div></footer>
+      <footer className="site-footer pet-finish">
+        <div className="finish-main">
+          <a className="brand brand-light" href="#inicio" aria-label="Pata & Companhia, voltar ao início"><span className="brand-mark"><PawPrint size={24}/></span><span><strong>Pata</strong><em>& Companhia</em></span></a>
+          <nav aria-label="Navegação do rodapé"><a href="#loja">Loja</a><a href="#agendamento">Agendar serviço</a><a href="#atendimento">Painel de atendimento</a></nav>
+        </div>
+        <div className="finish-baseline"><span>© 2026 Pata & Companhia · Demonstração com dados fictícios</span>
+          <a className="studio-sign" href="https://matriz.up.railway.app/"><img src={import.meta.env.BASE_URL + 'matriz.png'} alt="" width="26" height="26"/>Portfólio da <b>MATRIZ</b><ChevronRight size={16}/></a>
+        </div>
+      </footer>
 
-      <a className="whatsapp-button" href="#contato" onClick={() => setToast('Contato demonstrativo: conecte o WhatsApp do cliente antes de publicar.')} aria-label="Contato demonstrativo"><MessageCircle size={24} /> <span>Fale conosco</span></a>
+      <a className="whatsapp-button" href="#contato" aria-label="Contato demonstrativo"><MessageCircle size={24} /> <span>Fale conosco</span></a>
       {toast && <div className="toast" role="status"><Check size={18} /> {toast}</div>}
 
       {isSearchOpen && <div className="modal-backdrop" onMouseDown={() => setIsSearchOpen(false)}><div className="search-modal" role="dialog" aria-modal="true" aria-label="Buscar produtos" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setIsSearchOpen(false)} aria-label="Fechar busca"><X size={20} /></button><span className="eyebrow"><Search size={15} /> Busca rápida</span><h2>O que seu pet está procurando?</h2><div className="modal-search-input"><Search size={20} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ex.: ração, brinquedo, gato..." /></div><div className="search-suggestions"><span>Mais buscados:</span>{['Rações','Petiscos','Gatos'].map((term) => <button key={term} onClick={() => { setQuery(term); setActiveCategory('Todos'); setIsSearchOpen(false); goTo('loja') }}>{term}</button>)}</div></div></div>}
       {activeService && <div className="modal-backdrop" onMouseDown={() => setActiveService(null)}><div className="service-modal" role="dialog" aria-modal="true" aria-label={`Detalhes do serviço ${activeService.title}`} onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setActiveService(null)} aria-label="Fechar"><X size={20} /></button><span className={`modal-service-icon ${activeService.color}`}><activeService.icon size={30} /></span><span className="eyebrow">Cuidado sob medida</span><h2>{activeService.title}</h2><p>{activeService.description}</p><div className="modal-service-info"><span><Clock size={17} /> {activeService.duration}</span><span><Sparkles size={17} /> {activeService.price}</span></div><button className="button button-coral" onClick={() => selectService(activeService.title)}>Escolher este serviço <ArrowRight size={18} /></button></div></div>}
       {adoptionPet && <div className="modal-backdrop" onMouseDown={() => setAdoptionPet(null)}><div className="adoption-modal" role="dialog" aria-modal="true" aria-label={`Conhecer ${adoptionPet.name}`} onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setAdoptionPet(null)} aria-label="Fechar"><X size={20} /></button><img src={adoptionPet.image} alt="" /><div><span className="eyebrow"><Heart size={15} fill="currentColor" /> Adoção responsável</span><h2>Você e {adoptionPet.name} podem se conhecer.</h2><p>Vamos organizar uma conversa tranquila para entender a rotina da sua família e preparar uma visita cheia de carinho.</p><button className="button button-teal" onClick={() => { setAdoptionPet(null); setToast(`Recebemos seu interesse em conhecer ${adoptionPet.name}!`) }}>Tenho interesse <ArrowRight size={18} /></button></div></div></div>}
-      {isCartOpen && <div className="cart-overlay" onMouseDown={() => setIsCartOpen(false)}><aside className="cart-drawer" aria-label="Seu carrinho" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setIsCartOpen(false)} aria-label="Fechar carrinho"><X size={20} /></button>{orderComplete ? <div className="cart-success"><span className="success-check"><Check size={29} /></span><h2>Pedido encaminhado!</h2><p>Seu pedido está separado. Vamos confirmar os detalhes pelo WhatsApp em instantes.</p><button className="button button-teal" onClick={() => { setIsCartOpen(false); setCart([]) }}>Continuar navegando <ArrowRight size={18} /></button></div> : <><div className="cart-head"><span>Seu carrinho</span><h2>{cartQuantity} {cartQuantity === 1 ? 'item' : 'itens'} para o seu pet</h2></div>{cart.length === 0 ? <div className="empty-cart"><span><ShoppingBag size={31} /></span><h3>Seu carrinho está esperando</h3><p>Encontre um mimo ou uma necessidade para o seu melhor amigo.</p><button onClick={() => { setIsCartOpen(false); goTo('loja') }}>Ir para a loja <ArrowRight size={17} /></button></div> : <><div className="cart-items">{cart.map((item) => <article key={item.id} className="cart-item"><img src={item.image} alt="" /><div><h3>{item.name}</h3><strong>{formatCurrency(item.price)}</strong><div className="cart-quantity"><button onClick={() => changeQuantity(item.id, -1)} aria-label={`Diminuir ${item.name}`}><Minus size={14} /></button><span>{item.qty}</span><button onClick={() => changeQuantity(item.id, 1)} aria-label={`Aumentar ${item.name}`}><Plus size={14} /></button></div></div><button className="remove-item" onClick={() => setCart((items) => items.filter((cartItem) => cartItem.id !== item.id))} aria-label={`Remover ${item.name}`}><Trash2 size={17} /></button></article>)}</div><div className="cart-footer"><div><span>Subtotal</span><strong>{formatCurrency(subtotal)}</strong></div><small>Frete calculado no próximo passo.</small><button className="button button-coral" onClick={() => setOrderComplete(true)}>Finalizar pedido <ArrowRight size={18} /></button></div></>}</>}</aside></div>}
+      {isCartOpen && <div className="cart-overlay" onMouseDown={fecharCarrinho}><aside className="cart-drawer" aria-label="Seu carrinho" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" onClick={fecharCarrinho} aria-label="Fechar carrinho"><X size={20} /></button>{orderComplete ? <div className="cart-success"><span className="success-check"><Check size={29} /></span><h2>Pedido simulado!</h2><p>Você concluiu a demonstração de compra.</p><div className="receipt-total"><span>{cartQuantity} {cartQuantity === 1 ? "item" : "itens"}</span><strong>{formatCurrency(subtotal)}</strong></div><button className="button button-teal" onClick={() => { setIsCartOpen(false); setCart([]) }}>Continuar navegando <ArrowRight size={18} /></button></div> : <><div className="cart-head"><span>Seu carrinho</span><h2>{cartQuantity} {cartQuantity === 1 ? 'item' : 'itens'} para o seu pet</h2></div>{cart.length === 0 ? <div className="empty-cart"><span><ShoppingBag size={31} /></span><h3>Seu carrinho está esperando</h3><p>Encontre um mimo ou uma necessidade para o seu melhor amigo.</p><button onClick={() => { setIsCartOpen(false); goTo('loja') }}>Ir para a loja <ArrowRight size={17} /></button></div> : <><div className="cart-items">{cart.map((item) => <article key={item.id} className="cart-item"><img src={item.image} alt="" /><div><h3>{item.name}</h3><strong>{formatCurrency(item.price)}</strong><div className="cart-quantity"><button onClick={() => changeQuantity(item.id, -1)} aria-label={`Diminuir ${item.name}`}><Minus size={14} /></button><span>{item.qty}</span><button onClick={() => changeQuantity(item.id, 1)} aria-label={`Aumentar ${item.name}`}><Plus size={14} /></button></div></div><button className="remove-item" onClick={() => setCart((items) => items.filter((cartItem) => cartItem.id !== item.id))} aria-label={`Remover ${item.name}`}><Trash2 size={17} /></button></article>)}</div><div className="cart-footer"><div><span>Subtotal</span><strong>{formatCurrency(subtotal)}</strong></div><small>Pedido de demonstração, sem cobrança.</small><button className="button button-coral" onClick={() => setOrderComplete(true)}>Concluir simulação <ArrowRight size={18} /></button></div></>}</>}</aside></div>}
     </div>
   )
 }

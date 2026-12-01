@@ -4,6 +4,7 @@ import './index.css'
 import App from './App.tsx'
 import './responsive-fixes.css'
 import './visual-fixes.css'
+import './acabamento.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

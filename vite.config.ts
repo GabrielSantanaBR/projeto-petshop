@@ -2,8 +2,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
-// GitHub Pages publica este projeto em /projeto-petshop/.
+// Caminhos relativos acompanham o nome do repositório no GitHub Pages.
 export default defineConfig({
-  base: '/projeto-petshop/',
+  base: './',
   plugins: [react(), tailwindcss()],
 })
