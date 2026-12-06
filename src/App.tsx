@@ -309,6 +309,12 @@ function App() {
   const subtotal = cart.reduce((total, item) => total + item.price * item.qty, 0)
 
   useEffect(() => {
+    // The target of a portfolio link is rendered after the initial HTML arrives.
+    const sectionId = window.location.hash.slice(1)
+    if (sectionId) document.getElementById(sectionId)?.scrollIntoView({ behavior: 'instant', block: 'start' })
+  }, [])
+
+  useEffect(() => {
     if (!toast) return
     const timeout = window.setTimeout(() => setToast(''), 2800)
     return () => window.clearTimeout(timeout)
